@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0d1117">
+<title>Connect 4</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23274690'/%3E%3Ccircle cx='10' cy='10' r='5' fill='%23ffcb47'/%3E%3Ccircle cx='22' cy='10' r='5' fill='%23ff5964'/%3E%3Ccircle cx='10' cy='22' r='5' fill='%23ff5964'/%3E%3Ccircle cx='22' cy='22' r='5' fill='%23ffcb47'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d1117;
+    --panel: #171d27;
+    --panel-hi: #222b39;
+    --line: #2b3546;
+    --text: #e8edf5;
+    --muted: #97a3b6;
+    --board: #274690;
+    --board-edge: #3a5db3;
+    --red: #ff5964;
+    --red-in: #c9303c;
+    --yellow: #ffcb47;
+    --yellow-in: #c98f12;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none;
+  }
+
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* No side padding: the board runs edge to edge. Phones always get the full
+     width; only bigger screens are limited, so the board fits their height. */
+  .app {
+    min-height: 100vh;
+    min-height: 100dvh;
+    max-width: 560px;
+    max-width: max(430px, calc((100dvh - 190px) * 1.02));
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding:
+      calc(8px + env(safe-area-inset-top))
+      env(safe-area-inset-right)
+      calc(8px + env(safe-area-inset-bottom))
+      env(safe-area-inset-left);
+  }
+  .score, .controls { margin-inline: 12px; }
+
+  /* Score */
+  .score {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  .player {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px;
+    background: var(--panel);
+    border: 2px solid transparent;
+    border-radius: 14px;
+    transition: border-color .2s, background .2s;
+  }
+  .player.active { background: var(--panel-hi); border-color: var(--c); }
+  .player.red { --c: var(--red); }
+  .player.yellow { --c: var(--yellow); flex-direction: row-reverse; }
+
+  .chip {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--c);
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .yellow .name { text-align: right; }
+  .points { font-size: 22px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .draws {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    line-height: 1.2;
+    color: var(--muted);
+  }
+  .draws b { font-size: 16px; color: var(--text); font-variant-numeric: tabular-nums; }
+
+  /* Board */
+  .stage { position: relative; margin-block: auto; }
+
+  /* The status shares the strip above the board with the disc being aimed */
+  .status {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 11.6%;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    font-weight: 700;
+    pointer-events: none;
+    transition: opacity .15s;
+  }
+  .status.red { color: var(--red); }
+  .status.yellow { color: var(--yellow); }
+  .aiming .status { opacity: 0; }
+
+  #board {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 727 / 709.5;
+    touch-action: none;
+    cursor: pointer;
+    outline: none;
+  }
+  #board:focus-visible { outline: 2px solid #8fb0ff; outline-offset: -2px; }
+
+  .back { fill: #080b10; }
+  .front { fill: var(--board); stroke: var(--board-edge); stroke-width: 3; }
+  .disc.red circle { fill: var(--red); }
+  .disc.yellow circle { fill: var(--yellow); }
+  /* A ring on red and a dot on yellow, so colour is not the only cue */
+  .disc.red .mark { fill: none; stroke: var(--red-in); stroke-width: 7; }
+  .disc.yellow .mark { fill: var(--yellow-in); }
+
+  #ghost { fill: none; stroke-width: 5; stroke-dasharray: 12 9; opacity: .75; }
+  #ghost.red { stroke: var(--red); }
+  #ghost.yellow { stroke: var(--yellow); }
+
+  .win-ring { fill: none; stroke: #fff; stroke-width: 9; animation: pulse 1s ease-in-out infinite alternate; }
+  .won .disc:not(.winning) { opacity: .4; }
+  @keyframes pulse { from { opacity: 1; } to { opacity: .35; } }
+
+  /* Controls */
+  .controls { display: flex; flex-direction: column; gap: 8px; }
+
+  .seg {
+    display: flex;
+    background: var(--panel);
+    border-radius: 12px;
+    padding: 3px;
+    gap: 3px;
+  }
+
+  button {
+    font: inherit;
+    font-size: 15px;
+    color: var(--text);
+    min-height: 44px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    touch-action: manipulation;
+    cursor: pointer;
+  }
+  button:focus-visible { outline: 2px solid #8fb0ff; outline-offset: 1px; }
+
+  .seg button { flex: 1 1 auto; padding: 0 4px; white-space: nowrap; color: var(--muted); }
+  .seg button[aria-pressed="true"] { background: var(--line); color: var(--text); font-weight: 600; }
+
+  .actions { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+  .actions button {
+    min-height: 48px;
+    border-radius: 12px;
+    background: var(--panel-hi);
+    font-weight: 600;
+    font-size: 16px;
+  }
+  .actions button:active { background: var(--line); }
+  .actions button:disabled { opacity: .4; cursor: default; }
+  .actions .again { background: var(--text); color: var(--bg); }
+  .actions .again:active { background: #c3ccda; }
+
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Phone held sideways: board on the left, everything else on the right */
+  @media (orientation: landscape) and (max-height: 560px) {
+    .app {
+      max-width: none;
+      display: grid;
+      grid-template-columns: auto minmax(0, 420px);
+      grid-template-rows: auto 1fr;
+      justify-content: center;
+    }
+    .stage { grid-column: 1; grid-row: 1 / 3; }
+    #board {
+      width: auto;
+      height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    }
+    .score, .controls { grid-column: 2; }
+    .controls { align-self: end; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .win-ring { animation: none; }
+    .player, .status { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main class="app">
+  <h1 class="sr">Connect 4</h1>
+
+  <section class="score" aria-label="Score">
+    <div class="player red" id="cardRed">
+      <span class="chip"></span><span class="name" id="nameRed">You</span><span class="points" id="ptsRed">0</span>
+    </div>
+    <div class="draws"><b id="ptsDraw">0</b>draws</div>
+    <div class="player yellow" id="cardYellow">
+      <span class="chip"></span><span class="name" id="nameYellow">Computer</span><span class="points" id="ptsYellow">0</span>
+    </div>
+  </section>
+
+  <div class="stage" id="stage">
+    <p class="status" id="status"></p>
+    <svg id="board" viewBox="-13.5 -96 727 709.5" tabindex="0" role="group"
+         aria-label="Connect 4 board, 7 columns and 6 rows. Left and right arrows choose a column, Enter drops a disc.">
+      <rect class="back" x="0" y="0" width="700" height="600"/>
+      <g id="preview"></g>
+      <g id="discs"></g>
+      <path class="front" id="front" fill-rule="evenodd"/>
+      <circle id="ghost" r="36" visibility="hidden"/>
+      <g id="wins"></g>
+    </svg>
+  </div>
+
+  <section class="controls" aria-label="Game options">
+    <div class="seg" id="opponent" role="group" aria-label="Opponent: computer level, or two players">
+      <button type="button" data-level="easy">Easy</button>
+      <button type="button" data-level="medium">Medium</button>
+      <button type="button" data-level="hard">Hard</button>
+      <button type="button" data-level="two">2 players</button>
+    </div>
+    <div class="actions">
+      <button type="button" id="undo">Undo</button>
+      <button type="button" id="new">New game</button>
+    </div>
+  </section>
+
+  <div class="sr" id="live" aria-live="polite"></div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------- Rules ---------- */
+  const COLS = 7, ROWS = 6, SIZE = 42;
+  const RED = 1, YELLOW = -1;            // row 0 is the bottom row
+  const ORDER = [3, 2, 4, 1, 5, 0, 6];   // centre first: better pruning
+
+  // All 69 possible lines of four, flattened
+  const LINES = (function () {
+    const out = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        for (const [dc, dr] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+          const ec = c + 3 * dc, er = r + 3 * dr;
+          if (ec >= COLS || er >= ROWS || er < 0) continue;
+          for (let k = 0; k < 4; k++) out.push((r + k * dr) * COLS + c + k * dc);
+        }
+      }
+    }
+    return Int8Array.from(out);
+  })();
+
+  function run(b, c, r, dc, dr, p) {
+    let n = 0;
+    c += dc; r += dr;
+    while (c >= 0 && c < COLS && r >= 0 && r < ROWS && b[r * COLS + c] === p) {
+      n++; c += dc; r += dr;
+    }
+    return n;
+  }
+
+  function isWin(b, c, r, p) {
+    return run(b, c, r, 0, -1, p) >= 3 ||
+      run(b, c, r, 1, 0, p) + run(b, c, r, -1, 0, p) >= 3 ||
+      run(b, c, r, 1, 1, p) + run(b, c, r, -1, -1, p) >= 3 ||
+      run(b, c, r, 1, -1, p) + run(b, c, r, -1, 1, p) >= 3;
+  }
+
+  function winningCells(b) {
+    const cells = new Set();
+    for (let i = 0; i < LINES.length; i += 4) {
+      const p = b[LINES[i]];
+      if (p && p === b[LINES[i + 1]] && p === b[LINES[i + 2]] && p === b[LINES[i + 3]]) {
+        for (let k = 0; k < 4; k++) cells.add(LINES[i + k]);
+      }
+    }
+    return [...cells];
+  }
+
+  /* ---------- Computer player ---------- */
+  const WIN = 100000;
+  const TIMEOUT = {};
+  const WEIGHT = [0, 1, 8, 40, 0];
+  let deadline = Infinity, nodes = 0;
+
+  function evaluate(b, p) {
+    let score = 0;
+    for (let i = 0; i < LINES.length; i += 4) {
+      let mine = 0, theirs = 0;
+      for (let k = 0; k < 4; k++) {
+        const v = b[LINES[i + k]];
+        if (v === p) mine++;
+        else if (v !== 0) theirs++;
+      }
+      if (theirs === 0) score += WEIGHT[mine];
+      else if (mine === 0) score -= WEIGHT[theirs];
+    }
+    return score;
+  }
+
+  function scoreMove(b, h, c, p, depth, alpha, beta, count) {
+    const r = h[c], i = r * COLS + c;
+    b[i] = p; h[c]++;
+    const s = isWin(b, c, r, p)
+      ? WIN - count
+      : -negamax(b, h, -p, depth - 1, -beta, -alpha, count + 1);
+    b[i] = 0; h[c]--;
+    return s;
+  }
+
+  function negamax(b, h, p, depth, alpha, beta, count) {
+    if ((++nodes & 1023) === 0 && performance.now() > deadline) throw TIMEOUT;
+    if (count === SIZE) return 0;
+    if (depth <= 0) return evaluate(b, p);
+    let best = -Infinity;
+    for (const c of ORDER) {
+      if (h[c] === ROWS) continue;
+      const s = scoreMove(b, h, c, p, depth, alpha, beta, count);
+      if (s > best) best = s;
+      if (s > alpha) alpha = s;
+      if (alpha >= beta) break;
+    }
+    return best;
+  }
+
+  // Fixed depth, exact score for every column, plus some randomness
+  function pickShallow(b, h, p, count, depth, noise) {
+    deadline = Infinity;
+    let best = -1, bestScore = -Infinity;
+    for (const c of ORDER) {
+      if (h[c] === ROWS) continue;
+      const s = scoreMove(b, h, c, p, depth, -Infinity, Infinity, count) + Math.random() * noise;
+      if (s > bestScore) { bestScore = s; best = c; }
+    }
+    return best;
+  }
+
+  // Look one move deeper each round until the time budget is used up
+  function pickDeep(board, heights, p, count, budget) {
+    deadline = performance.now() + budget;
+    let order = ORDER.filter(c => heights[c] < ROWS);
+    let choice = order[0];
+    for (let depth = 1; depth <= SIZE - count; depth++) {
+      const b = board.slice(), h = heights.slice();
+      let best = -1, alpha = -Infinity;
+      try {
+        for (const c of order) {
+          const s = scoreMove(b, h, c, p, depth, alpha, Infinity, count);
+          if (s > alpha) { alpha = s; best = c; }
+        }
+      } catch (e) {
+        if (e !== TIMEOUT) throw e;
+        break;                            // keep the last finished round
+      }
+      choice = best;
+      order = [best, ...order.filter(c => c !== best)];
+      if (Math.abs(alpha) > WIN / 2) break; // outcome already decided
+    }
+    return choice;
+  }
+
+  function chooseMove() {
+    const b = board.slice(), h = heights.slice(), n = moves.length;
+    if (level === 'hard') return pickDeep(b, h, YELLOW, n, 500);
+    if (level === 'medium') return pickShallow(b, h, YELLOW, n, 4, 6);
+    if (Math.random() < 0.25) {
+      const open = ORDER.filter(c => h[c] < ROWS);
+      return open[Math.floor(Math.random() * open.length)];
+    }
+    return pickShallow(b, h, YELLOW, n, 2, 20);
+  }
+
+  /* ---------- State ---------- */
+  const KEY = 'connect4-dark-v1';
+  let mode = 'ai', level = 'medium', starter = RED;
+  let scores = { ai: [0, 0, 0], two: [0, 0, 0] };   // red, yellow, draws
+  let board, heights, moves, result;
+  let busy = false, thinking = false, session = 0, hover = -1;
+
+  const playerOf = i => (i % 2 === 0 ? starter : -starter);
+  const turn = () => playerOf(moves.length);
+  const colour = p => (p === RED ? 'red' : 'yellow');
+  const humanTurn = () => !busy && !result && (mode === 'two' || turn() === RED);
+
+  function clearBoard() {
+    board = new Int8Array(SIZE);
+    heights = new Int8Array(COLS);
+    moves = [];
+    result = null;
+  }
+
+  // Puts a disc on the board and works out whether the game is over
+  function apply(c) {
+    const p = turn(), r = heights[c];
+    board[r * COLS + c] = p;
+    heights[c]++;
+    moves.push(c);
+    if (isWin(board, c, r, p)) result = { winner: p, cells: winningCells(board) };
+    else if (moves.length === SIZE) result = { winner: 0, cells: [] };
+    return { p, r };
+  }
+
+  function addScore(delta) {
+    const i = result.winner === RED ? 0 : result.winner === YELLOW ? 1 : 2;
+    scores[mode][i] = Math.max(0, scores[mode][i] + delta);
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ mode, level, starter, scores, moves }));
+    } catch (e) { /* storage unavailable: play on without saving */ }
+  }
+
+  function load() {
+    clearBoard();
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY));
+      if (!s) return;
+      if (s.mode === 'two') mode = 'two';
+      if (['easy', 'medium', 'hard'].includes(s.level)) level = s.level;
+      if (s.starter === YELLOW) starter = YELLOW;
+      for (const m of ['ai', 'two']) {
+        const v = s.scores && s.scores[m];
+        if (Array.isArray(v) && v.length === 3 && v.every(n => Number.isInteger(n) && n >= 0)) scores[m] = v;
+      }
+      for (const c of Array.isArray(s.moves) ? s.moves : []) {
+        if (result || !Number.isInteger(c) || c < 0 || c >= COLS || heights[c] >= ROWS) break;
+        apply(c);
+      }
+    } catch (e) { /* unreadable save: keep whatever was restored */ }
+  }
+
+  /* ---------- Drawing ---------- */
+  const $ = id => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = $('board'), discLayer = $('discs'), winLayer = $('wins');
+  const previewLayer = $('preview'), ghost = $('ghost');
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const cx = c => c * 100 + 50;
+  const cy = r => 550 - r * 100;
+
+  function make(name, attrs) {
+    const n = document.createElementNS(NS, name);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    return n;
+  }
+
+  function makeDisc(p, x, y) {
+    const outer = make('g', { class: 'disc ' + colour(p), transform: `translate(${x} ${y})` });
+    const inner = make('g', {});
+    inner.append(make('circle', { r: 44 }), make('circle', { r: p === RED ? 23 : 11, class: 'mark' }));
+    outer.append(inner);
+    return outer;
+  }
+
+  (function drawFront() {
+    let d = 'M10 -12H690A22 22 0 0 1 712 10V590A22 22 0 0 1 690 612H10A22 22 0 0 1 -12 590V10A22 22 0 0 1 10 -12Z';
+    for (let c = 0; c < COLS; c++) {
+      for (let r = 0; r < ROWS; r++) {
+        d += `M${cx(c) - 40} ${cy(r)}a40 40 0 1 0 80 0a40 40 0 1 0 -80 0Z`;
+      }
+    }
+    $('front').setAttribute('d', d);
+  })();
+
+  function redrawDiscs() {
+    discLayer.replaceChildren();
+    const h = new Int8Array(COLS);
+    moves.forEach((c, i) => discLayer.append(makeDisc(playerOf(i), cx(c), cy(h[c]++))));
+  }
+
+  // Adds the falling disc; returns how long the fall takes in ms
+  function dropDisc(p, c, r) {
+    const disc = makeDisc(p, cx(c), cy(r));
+    discLayer.append(disc);
+    const inner = disc.firstChild;
+    if (reduced.matches || !inner.animate) return 60;
+    const dist = cy(r) + 50;              // from the slot above the board
+    const time = Math.round((90 + Math.sqrt(dist) * 15) * 1.45);
+    inner.animate([
+      { transform: `translateY(${-dist}px)`, offset: 0, easing: 'cubic-bezier(.45,0,.9,.55)' },
+      { transform: 'translateY(0px)', offset: 0.68, easing: 'ease-out' },
+      { transform: `translateY(${-dist * 0.05}px)`, offset: 0.84, easing: 'ease-in' },
+      { transform: 'translateY(0px)', offset: 1 }
+    ], { duration: time });
+    return time;
+  }
+
+  function drawPreview() {
+    previewLayer.replaceChildren();
+    ghost.setAttribute('visibility', 'hidden');
+    const show = hover >= 0 && humanTurn() && heights[hover] < ROWS;
+    $('stage').classList.toggle('aiming', show);
+    if (!show) return;
+    previewLayer.append(makeDisc(turn(), cx(hover), -50));
+    ghost.setAttribute('class', colour(turn()));
+    ghost.setAttribute('cx', cx(hover));
+    ghost.setAttribute('cy', cy(heights[hover]));
+    ghost.setAttribute('visibility', 'visible');
+  }
+
+  function drawWin() {
+    winLayer.replaceChildren();
+    const show = !!(result && result.winner && !busy);
+    svg.classList.toggle('won', show);
+    if (!show) return;
+    const h = new Int8Array(COLS);
+    moves.forEach((c, i) => {
+      const cell = h[c]++ * COLS + c;
+      if (result.cells.includes(cell)) discLayer.children[i].classList.add('winning');
+    });
+    for (const cell of result.cells) {
+      winLayer.append(make('circle', {
+        class: 'win-ring', r: 40, cx: cx(cell % COLS), cy: cy(Math.floor(cell / COLS))
+      }));
+    }
+  }
+
+  function names() {
+    return mode === 'ai' ? ['You', 'Computer'] : ['Red', 'Yellow'];
+  }
+
+  function statusText() {
+    if (result && !busy) {
+      if (result.winner === 0) return "It's a draw";
+      if (mode === 'ai') return result.winner === RED ? 'You win!' : 'Computer wins';
+      return (result.winner === RED ? 'Red' : 'Yellow') + ' wins!';
+    }
+    if (mode === 'ai') return turn() === RED ? 'Your turn' : 'Computer is thinking…';
+    return (turn() === RED ? 'Red' : 'Yellow') + "'s turn";
+  }
+
+  function update() {
+    const [a, b] = names(), s = scores[mode];
+    $('nameRed').textContent = a;
+    $('nameYellow').textContent = b;
+
+    // While a disc is still falling, leave the status and score as they were
+    if (!busy || thinking) {
+      const over = !!result, who = over ? result.winner : turn();
+      $('ptsRed').textContent = s[0];
+      $('ptsYellow').textContent = s[1];
+      $('ptsDraw').textContent = s[2];
+      $('status').textContent = statusText();
+      $('status').className = 'status ' + (who ? colour(who) : '');
+      $('cardRed').classList.toggle('active', who === RED);
+      $('cardYellow').classList.toggle('active', who === YELLOW);
+      $('new').textContent = over ? 'Play again' : 'New game';
+      $('new').classList.toggle('again', over);
+    }
+
+    const canUndo = mode === 'two' ? moves.length > 0 : moves.some((_, i) => playerOf(i) === RED);
+    $('undo').disabled = busy || !canUndo;
+    const chosen = mode === 'two' ? 'two' : level;
+    for (const btn of $('opponent').children) btn.setAttribute('aria-pressed', btn.dataset.level === chosen);
+
+    drawPreview();
+    drawWin();
+  }
+
+  /* ---------- Game flow ---------- */
+  function buzz(pattern) {
+    if (navigator.vibrate) navigator.vibrate(pattern);
+  }
+
+  function play(c) {
+    if (busy || result || heights[c] >= ROWS) return;
+    const id = session;
+    const { p, r } = apply(c);
+    if (result) addScore(1);
+    save();
+
+    busy = true;
+    const time = dropDisc(p, c, r);
+    update();
+
+    setTimeout(() => {
+      if (id !== session) return;
+      busy = false;
+      buzz(result ? [30, 60, 30, 60, 60] : 12);
+      update();
+      const who = names()[p === RED ? 0 : 1];
+      $('live').textContent = `${who} played column ${c + 1}. ${statusText()}`;
+      maybeThink();
+    }, time);
+  }
+
+  function maybeThink() {
+    if (mode !== 'ai' || busy || result || turn() !== YELLOW) return;
+    const id = session;
+    busy = thinking = true;
+    update();
+    // Short pause so the screen repaints before the search starts
+    setTimeout(() => {
+      if (id !== session) return;
+      const c = chooseMove();
+      busy = thinking = false;
+      play(c);
+    }, 150);
+  }
+
+  function restart(first) {
+    session++;
+    busy = thinking = false;
+    hover = -1;
+    starter = first;
+    clearBoard();
+    redrawDiscs();
+    save();
+    update();
+    $('live').textContent = 'New game. ' + statusText();
+    maybeThink();
+  }
+
+  function undo() {
+    if (busy || !moves.length) return;
+    if (result) { addScore(-1); result = null; }
+    // Against the computer, go back to before your own last move
+    let p;
+    do {
+      p = playerOf(moves.length - 1);
+      const c = moves.pop();
+      heights[c]--;
+      board[heights[c] * COLS + c] = 0;
+    } while (mode === 'ai' && p !== RED && moves.length);
+    hover = -1;
+    redrawDiscs();
+    save();
+    update();
+    $('live').textContent = 'Move undone. ' + statusText();
+  }
+
+  /* ---------- Input ---------- */
+  // Column under the finger, or -1 when it is off the board (cancels the move)
+  function columnAt(e) {
+    const m = svg.getScreenCTM();
+    if (!m) return -1;
+    const x = (e.clientX - m.e) / m.a, y = (e.clientY - m.f) / m.d;
+    if (x < -40 || x > 740 || y < -130 || y > 660) return -1;
+    return Math.max(0, Math.min(COLS - 1, Math.floor(x / 100)));
+  }
+
+  function setHover(c) {
+    if (c === hover) return;
+    hover = c;
+    drawPreview();
+  }
+
+  let pressed = false;
+  svg.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    pressed = true;
+    try { svg.setPointerCapture(e.pointerId); } catch (err) { /* not essential */ }
+    setHover(columnAt(e));
+  });
+  svg.addEventListener('pointermove', e => {
+    if (e.isPrimary && (pressed || e.pointerType === 'mouse')) setHover(columnAt(e));
+  });
+  svg.addEventListener('pointerup', e => {
+    if (!e.isPrimary || !pressed) return;
+    pressed = false;
+    const c = columnAt(e);
+    hover = e.pointerType === 'mouse' ? c : -1;
+    if (c >= 0 && humanTurn()) play(c);
+    drawPreview();
+  });
+  svg.addEventListener('pointercancel', () => { pressed = false; setHover(-1); });
+  svg.addEventListener('pointerleave', () => { if (!pressed) setHover(-1); });
+  svg.addEventListener('contextmenu', e => e.preventDefault());
+
+  svg.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const step = e.key === 'ArrowLeft' ? -1 : 1;
+      setHover(hover < 0 ? 3 : (hover + step + COLS) % COLS);
+      $('live').textContent = 'Column ' + (hover + 1) + (heights[hover] >= ROWS ? ', full' : '');
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      if (hover >= 0 && humanTurn()) play(hover);
+    } else if (/^[1-7]$/.test(e.key)) {
+      if (humanTurn()) play(Number(e.key) - 1);
+    } else {
+      return;
+    }
+    e.preventDefault();
+  });
+
+  $('undo').addEventListener('click', undo);
+  // The other side starts after a finished game; a restart keeps the same starter
+  $('new').addEventListener('click', () => restart(result ? -starter : starter));
+
+  $('opponent').addEventListener('click', e => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const pick = btn.dataset.level, newMode = pick === 'two' ? 'two' : 'ai';
+    if (newMode === 'ai') level = pick;   // applies from the computer's next move
+    if (newMode !== mode) {
+      mode = newMode;
+      restart(RED);
+    } else {
+      save();
+      update();
+    }
+  });
+
+  /* ---------- Start ---------- */
+  load();
+  redrawDiscs();
+  update();
+  maybeThink();
+})();
+</script>
+</body>
+</html>

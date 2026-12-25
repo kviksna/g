@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0d16">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Bubble Shooter</title>
+<style>
+  :root {
+    --bg: #0a0d16;
+    --panel: #151a29;
+    --line: #262d42;
+    --text: #e9edf8;
+    --muted: #8d97b3;
+    --accent: #3d9bff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  body { position: fixed; inset: 0; }
+  #app {
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 8px 12px;
+  }
+  .stat { flex: 1; min-width: 0; }
+  .stat small { display: block; font-size: 11px; color: var(--muted); }
+  .stat b { display: block; font-size: 19px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  #pauseBtn {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+    color: var(--text);
+  }
+  #stage { flex: 1; position: relative; min-height: 0; }
+  canvas {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    display: block;
+    touch-action: none;
+  }
+  #overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: rgba(6, 8, 15, .74);
+  }
+  #overlay[hidden] { display: none; }
+  .card {
+    width: 100%;
+    max-width: 330px;
+    max-height: 100%;
+    overflow-y: auto;
+    padding: 26px 22px 22px;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: var(--panel);
+    text-align: center;
+  }
+  .card h1 { font-size: 27px; line-height: 1.15; margin-bottom: 10px; }
+  .card p { color: var(--muted); font-size: 15px; line-height: 1.5; white-space: pre-line; margin-bottom: 20px; }
+  .card button {
+    display: block;
+    width: 100%;
+    min-height: 50px;
+    margin-top: 10px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 600;
+    touch-action: manipulation;
+  }
+  .card button.primary { background: var(--accent); border-color: var(--accent); color: #04101f; }
+  .card button:active, #pauseBtn:active { opacity: .7; }
+  button:focus-visible { outline: 3px solid #a9d2ff; outline-offset: 2px; }
+  #toggles { display: flex; gap: 10px; }
+  #toggles[hidden] { display: none; }
+  #toggles button { font-size: 14px; color: var(--muted); }
+  #toggles button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="stat"><small>Level</small><b id="hLevel">1</b></div>
+    <div class="stat"><small>Score</small><b id="hScore">0</b></div>
+    <div class="stat"><small>Best</small><b id="hBest">0</b></div>
+    <button id="pauseBtn" aria-label="Pause">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="1" width="4" height="14" rx="1.5"/><rect x="10" y="1" width="4" height="14" rx="1.5"/></svg>
+    </button>
+  </header>
+  <div id="stage"><canvas id="cv"></canvas></div>
+</div>
+
+<div id="overlay">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="oTitle">
+    <h1 id="oTitle"></h1>
+    <p id="oText"></p>
+    <div id="oButtons"></div>
+    <div id="toggles">
+      <button id="tSound"></button>
+      <button id="tSymbols"></button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ---------- Constants (virtual units, scaled to the screen) ---------- */
+  const COLS = 10;
+  const R = 20;
+  const D = R * 2;
+  const ROW_H = R * Math.sqrt(3);
+  const VW = (COLS + 0.5) * D;
+  const STEP = 6;               // distance per collision step
+  const SPEED = 1350;           // shot speed, units per second
+  const HIT_DIST2 = (D * 0.86) ** 2;
+  const MIN_ANGLE = 8 * Math.PI / 180;
+  const MAX_ROWS_CAP = 17;
+  const COLORS = ['#ff4d6d', '#3d9bff', '#3ddc84', '#ffb52e', '#b26bff', '#dfe6f5'];
+  const SAVE_KEY = 'bubbleShooter.save';
+  const PREF_KEY = 'bubbleShooter.prefs';
+
+  const $ = id => document.getElementById(id);
+  const cv = $('cv'), ctx = cv.getContext('2d'), stage = $('stage');
+  const reducedMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---------- Storage ---------- */
+  const store = {
+    get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } },
+    set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} },
+    del(key) { try { localStorage.removeItem(key); } catch (e) {} }
+  };
+  const prefs = Object.assign({ best: 0, sound: true, symbols: false }, store.get(PREF_KEY) || {});
+  const savePrefs = () => store.set(PREF_KEY, prefs);
+
+  /* ---------- State ---------- */
+  let state = 'menu';           // menu | play | pause | clear | over
+  let grid = [], parity = 0;    // grid[row][col] = colour index or null
+  let level = 1, score = 0, combo = 0;
+  let cur = 0, next = 1, missLeft = 5;
+  let flying = null, aim = null, slide = 0;
+  let pops = [], falling = [], sparks = [], labels = [];
+  let VH = 700, maxRows = 14, shooter = { x: VW / 2, y: 640 }, nextPos = { x: VW / 2 - 92, y: 648 };
+  let sprites = [];
+  let raf = 0, last = 0, session = 0;
+
+  /* ---------- Sound ---------- */
+  let audio = null;
+  function unlockAudio() {
+    if (!prefs.sound) return;
+    try {
+      if (!audio) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audio = new AC();
+      }
+      if (audio && audio.state !== 'running') audio.resume().catch(() => {});
+    } catch (e) {}
+  }
+  function tone(freq, dur, type, vol, to, delay) {
+    if (!prefs.sound || !audio || audio.state !== 'running') return;
+    const t = audio.currentTime + (delay || 0);
+    const osc = audio.createOscillator(), gain = audio.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    if (to) osc.frequency.exponentialRampToValueAtTime(to, t + dur);
+    gain.gain.setValueAtTime(vol, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(gain);
+    gain.connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  }
+  const sfx = {
+    shoot: () => tone(320, 0.1, 'triangle', 0.14, 620),
+    stick: () => tone(190, 0.08, 'sine', 0.2, 120),
+    bounce: () => tone(260, 0.05, 'sine', 0.1, 220),
+    swap: () => tone(480, 0.06, 'triangle', 0.1, 560),
+    row: () => tone(130, 0.25, 'sawtooth', 0.07, 70),
+    pop: n => { for (let i = 0; i < Math.min(n, 10); i++) tone(420 + i * 65, 0.1, 'sine', 0.16, 760 + i * 65, i * 0.035); },
+    win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.22, 'triangle', 0.15, 0, i * 0.11)),
+    over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, 0.28, 'triangle', 0.15, 0, i * 0.15))
+  };
+  const buzz = ms => { if (navigator.vibrate) { try { navigator.vibrate(ms); } catch (e) {} } };
+
+  /* ---------- Grid helpers ---------- */
+  const shifted = r => (r + parity) % 2 === 1;
+  const cellX = (r, c) => R + c * D + (shifted(r) ? R : 0);
+  const cellY = r => R + r * ROW_H;
+  const at = (r, c) => {
+    if (r < 0 || r >= grid.length || c < 0 || c >= COLS) return null;
+    return grid[r][c];
+  };
+  function neighbours(r, c) {
+    const s = shifted(r) ? 0 : -1;
+    return [[r, c - 1], [r, c + 1], [r - 1, c + s], [r - 1, c + s + 1], [r + 1, c + s], [r + 1, c + s + 1]]
+      .filter(([a, b]) => a >= 0 && b >= 0 && b < COLS);
+  }
+  function trimGrid() {
+    while (grid.length && grid[grid.length - 1].every(v => v === null)) grid.pop();
+  }
+  function boardColors() {
+    const set = new Set();
+    for (const row of grid) for (const v of row) if (v !== null) set.add(v);
+    return [...set];
+  }
+  const pick = list => list[Math.floor(Math.random() * list.length)];
+  function pickColor() {
+    const list = boardColors();
+    return list.length ? pick(list) : 0;
+  }
+
+  /* ---------- Level setup ---------- */
+  const colorCount = lv => Math.min(COLORS.length, lv < 3 ? 4 : lv < 6 ? 5 : 6);
+  const missLimit = lv => Math.max(3, 6 - Math.floor(lv / 3));
+  const startRows = lv => Math.min(9, 5 + Math.floor(lv / 2), maxRows - 4);
+
+  function makeRow(palette, above) {
+    const row = [];
+    for (let c = 0; c < COLS; c++) {
+      const roll = Math.random();
+      if (c > 0 && roll < 0.36) row.push(row[c - 1]);
+      else if (above && roll < 0.56 && above[c] !== null) row.push(above[c]);
+      else row.push(pick(palette));
+    }
+    return row;
+  }
+  function buildBoard(lv) {
+    const palette = COLORS.map((_, i) => i).slice(0, colorCount(lv));
+    grid = [];
+    parity = 0;
+    for (let r = 0; r < startRows(lv); r++) grid.push(makeRow(palette, grid[r - 1]));
+  }
+  function clearEffects() {
+    flying = null; aim = null; slide = 0;
+    pops = []; falling = []; sparks = []; labels = [];
+  }
+  function startLevel(lv) {
+    session++;
+    level = lv;
+    combo = 0;
+    clearEffects();
+    buildBoard(lv);
+    missLeft = missLimit(lv);
+    cur = pickColor();
+    next = pickColor();
+    state = 'play';
+    hideOverlay();
+    updateHud();
+    saveGame();
+    wake();
+  }
+  function newGame() { score = 0; startLevel(1); }
+
+  function saveGame() {
+    store.set(SAVE_KEY, { v: 1, grid, parity, level, score, combo, cur, next, missLeft });
+  }
+  function readSave() {
+    const s = store.get(SAVE_KEY);
+    const okColor = v => Number.isInteger(v) && v >= 0 && v < COLORS.length;
+    if (!s || s.v !== 1 || !Array.isArray(s.grid) || !(s.level >= 1) || !(s.score >= 0)) return null;
+    if (!s.grid.every(row => Array.isArray(row) && row.length === COLS && row.every(v => v === null || okColor(v)))) return null;
+    if (s.grid.length && !(okColor(s.cur) && okColor(s.next) && s.missLeft >= 1)) return null;
+    return s;
+  }
+  function continueGame(s) {
+    score = s.score;
+    if (!s.grid.length) { startLevel(s.level); return; }
+    session++;
+    clearEffects();
+    grid = s.grid; parity = s.parity ? 1 : 0;
+    level = s.level; combo = s.combo || 0;
+    cur = s.cur; next = s.next; missLeft = s.missLeft;
+    state = 'play';
+    hideOverlay();
+    updateHud();
+    wake();
+  }
+
+  /* ---------- Shot physics (shared by the real shot and the aim guide) ---------- */
+  function hits(x, y) {
+    if (y <= R) return true;
+    const mid = Math.round((y - R) / ROW_H);
+    for (let r = mid - 1; r <= mid + 1; r++) {
+      if (r < 0 || r >= grid.length) continue;
+      const base = Math.round((x - cellX(r, 0)) / D);
+      for (let c = base - 1; c <= base + 1; c++) {
+        if (at(r, c) === null) continue;
+        const dx = x - cellX(r, c), dy = y - cellY(r);
+        if (dx * dx + dy * dy < HIT_DIST2) return true;
+      }
+    }
+    return false;
+  }
+  // Moves the shot one step. Returns true when it bounced off a wall.
+  function stepShot(p) {
+    p.x += p.dx * STEP;
+    p.y += p.dy * STEP;
+    if (p.x < R) { p.x = 2 * R - p.x; p.dx = -p.dx; return true; }
+    if (p.x > VW - R) { p.x = 2 * (VW - R) - p.x; p.dx = -p.dx; return true; }
+    return false;
+  }
+  function landingCell(x, y) {
+    let best = null, bestD = Infinity;
+    for (let r = 0; r <= grid.length; r++) {
+      if (Math.abs(cellY(r) - y) > D * 1.6) continue;
+      for (let c = 0; c < COLS; c++) {
+        if (at(r, c) !== null) continue;
+        const dx = cellX(r, c) - x, dy = cellY(r) - y, d = dx * dx + dy * dy;
+        if (d >= bestD) continue;
+        if (r === 0 || neighbours(r, c).some(([a, b]) => at(a, b) !== null)) { best = [r, c]; bestD = d; }
+      }
+    }
+    return best;
+  }
+
+  function fire(angle) {
+    if (state !== 'play' || flying) return;
+    flying = { x: shooter.x, y: shooter.y, dx: Math.cos(angle), dy: -Math.sin(angle), c: cur, carry: 0 };
+    cur = next;
+    next = pickColor();
+    sfx.shoot();
+    wake();
+  }
+  function swap() {
+    if (state !== 'play' || flying) return;
+    [cur, next] = [next, cur];
+    sfx.swap();
+    saveGame();
+    wake();
+  }
+
+  function land(shot) {
+    const cell = landingCell(shot.x, shot.y);
+    flying = null;
+    if (!cell) return;
+    const [r, c] = cell;
+    while (grid.length <= r) grid.push(new Array(COLS).fill(null));
+    grid[r][c] = shot.c;
+
+    const group = sameColorGroup(r, c);
+    if (group.length >= 3) {
+      combo++;
+      group.forEach(([a, b], i) => {
+        pops.push({ x: cellX(a, b), y: cellY(a), c: grid[a][b], t: -i * 0.03, sparked: false });
+        grid[a][b] = null;
+      });
+      const loose = floatingCells();
+      for (const [a, b] of loose) {
+        dropBubble(a, b);
+        grid[a][b] = null;
+      }
+      const mult = Math.min(combo, 5);
+      const gained = (group.length * 10 + loose.length * 20) * mult;
+      addScore(gained);
+      const lx = Math.max(60, Math.min(VW - 60, cellX(r, c)));
+      labels.push({ x: lx, y: cellY(r), t: 0, text: '+' + gained + (mult > 1 ? '  x' + mult : '') });
+      sfx.pop(group.length + loose.length);
+      buzz(loose.length > 4 ? 30 : 12);
+    } else {
+      combo = 0;
+      missLeft--;
+      sfx.stick();
+      if (missLeft <= 0) {
+        addRow();
+        missLeft = missLimit(level);
+      }
+    }
+    trimGrid();
+
+    if (!grid.length) { levelCleared(); return; }
+    if (grid.length > maxRows) { gameOver(); return; }
+
+    // Never leave the player holding a colour that is no longer on the board.
+    const present = boardColors();
+    if (!present.includes(cur)) cur = pick(present);
+    if (!present.includes(next)) next = pick(present);
+    saveGame();
+  }
+
+  function sameColorGroup(r, c) {
+    const color = at(r, c), seen = new Set([r * COLS + c]), list = [[r, c]];
+    for (let i = 0; i < list.length; i++) {
+      for (const [a, b] of neighbours(list[i][0], list[i][1])) {
+        const key = a * COLS + b;
+        if (!seen.has(key) && at(a, b) === color) { seen.add(key); list.push([a, b]); }
+      }
+    }
+    return list;
+  }
+  function floatingCells() {
+    const seen = new Set(), queue = [];
+    for (let c = 0; c < COLS; c++) if (at(0, c) !== null) { seen.add(c); queue.push([0, c]); }
+    for (let i = 0; i < queue.length; i++) {
+      for (const [a, b] of neighbours(queue[i][0], queue[i][1])) {
+        const key = a * COLS + b;
+        if (!seen.has(key) && at(a, b) !== null) { seen.add(key); queue.push([a, b]); }
+      }
+    }
+    const loose = [];
+    for (let r = 0; r < grid.length; r++)
+      for (let c = 0; c < COLS; c++)
+        if (at(r, c) !== null && !seen.has(r * COLS + c)) loose.push([r, c]);
+    return loose;
+  }
+  function dropBubble(r, c) {
+    falling.push({
+      x: cellX(r, c), y: cellY(r), c: grid[r][c],
+      vx: (Math.random() - 0.5) * 160, vy: -Math.random() * 160
+    });
+  }
+  function addRow() {
+    const present = boardColors();
+    const palette = present.length > 1 ? present : COLORS.map((_, i) => i).slice(0, colorCount(level));
+    grid.unshift(makeRow(palette, null));
+    parity ^= 1;                // keeps every existing row at its horizontal offset
+    slide = ROW_H;
+    sfx.row();
+    buzz(20);
+  }
+  function addScore(n) {
+    score += n;
+    if (score > prefs.best) { prefs.best = score; savePrefs(); }
+    updateHud();
+  }
+
+  function levelCleared() {
+    state = 'clear';
+    aim = null;
+    const bonus = 500 * level;
+    addScore(bonus);
+    store.set(SAVE_KEY, { v: 1, grid: [], parity: 0, level: level + 1, score });
+    sfx.win();
+    later(900, () => showOverlay('Level ' + level + ' cleared', 'Bonus: ' + bonus + '\nScore: ' + score,
+      [['Next level', () => startLevel(level + 1), true]]));
+  }
+  function gameOver() {
+    state = 'over';
+    aim = null;
+    for (let r = 0; r < grid.length; r++)
+      for (let c = 0; c < COLS; c++) if (at(r, c) !== null) dropBubble(r, c);
+    grid = [];
+    slide = 0;
+    store.del(SAVE_KEY);
+    sfx.over();
+    buzz([60, 50, 60]);
+    const record = score > 0 && score >= prefs.best;
+    later(1100, () => showOverlay('Game over',
+      (record ? 'New best score!\n' : '') + 'Score: ' + score + '\nLevel: ' + level,
+      [['Play again', newGame, true]]));
+  }
+  function later(ms, fn) {
+    const id = session;
+    setTimeout(() => { if (id === session) fn(); }, ms);
+  }
+
+  /* ---------- Overlay and HUD ---------- */
+  function showOverlay(title, text, buttons, withToggles) {
+    $('oTitle').textContent = title;
+    $('oText').textContent = text;
+    const box = $('oButtons');
+    box.textContent = '';
+    for (const [label, fn, primary] of buttons) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      if (primary) b.className = 'primary';
+      b.addEventListener('click', () => { unlockAudio(); fn(); });
+      box.appendChild(b);
+    }
+    $('toggles').hidden = !withToggles;
+    $('overlay').hidden = false;
+  }
+  function hideOverlay() { $('overlay').hidden = true; }
+  function updateHud() {
+    $('hLevel').textContent = level;
+    $('hScore').textContent = score;
+    $('hBest').textContent = prefs.best;
+  }
+  function updateToggles() {
+    $('tSound').textContent = 'Sound: ' + (prefs.sound ? 'on' : 'off');
+    $('tSound').setAttribute('aria-pressed', prefs.sound);
+    $('tSymbols').textContent = 'Symbols: ' + (prefs.symbols ? 'on' : 'off');
+    $('tSymbols').setAttribute('aria-pressed', prefs.symbols);
+  }
+  function showMenu() {
+    const s = readSave();
+    const buttons = s
+      ? [['Continue level ' + s.level, () => continueGame(s), true], ['New game', newGame]]
+      : [['Play', newGame, true]];
+    showOverlay('Bubble Shooter',
+      'Drag to aim, release to shoot.\nMatch 3 or more of one colour.\nTap the bottom bubbles to swap them.', buttons, true);
+  }
+  function pause() {
+    if (state !== 'play') return;
+    state = 'pause';
+    aim = null;
+    showOverlay('Paused', 'Score: ' + score,
+      [['Resume', resume, true], ['New game', newGame]], true);
+    wake();
+  }
+  function resume() {
+    state = 'play';
+    hideOverlay();
+    wake();
+  }
+  $('pauseBtn').addEventListener('click', () => { unlockAudio(); pause(); });
+  $('tSound').addEventListener('click', () => {
+    prefs.sound = !prefs.sound;
+    savePrefs(); updateToggles(); unlockAudio(); sfx.swap();
+  });
+  $('tSymbols').addEventListener('click', () => {
+    prefs.symbols = !prefs.symbols;
+    savePrefs(); updateToggles(); makeSprites(); wake();
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+  /* ---------- Touch input ---------- */
+  let pointer = null;           // { id, x0, y0, tap }
+  function toVirtual(e) {
+    const b = cv.getBoundingClientRect(), k = VW / b.width;
+    return { x: (e.clientX - b.left) * k, y: (e.clientY - b.top) * k };
+  }
+  const near = (p, q, d) => Math.hypot(p.x - q.x, p.y - q.y) < d;
+  function aimAt(p) {
+    const dx = p.x - shooter.x, dy = shooter.y - p.y;
+    if (dy < 14) { aim = null; return; }      // dragging below the launcher cancels
+    aim = Math.max(MIN_ANGLE, Math.min(Math.PI - MIN_ANGLE, Math.atan2(dy, dx)));
+  }
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (state !== 'play' || pointer) return;
+    const p = toVirtual(e);
+    pointer = { id: e.pointerId, x0: p.x, y0: p.y, tap: near(p, shooter, 36) || near(p, nextPos, 36) };
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    if (!pointer.tap) aimAt(p);
+    wake();
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!pointer || e.pointerId !== pointer.id || state !== 'play') return;
+    const p = toVirtual(e);
+    if (pointer.tap && Math.hypot(p.x - pointer.x0, p.y - pointer.y0) > 14) pointer.tap = false;
+    if (!pointer.tap) aimAt(p);
+    wake();
+  });
+  cv.addEventListener('pointerup', e => {
+    unlockAudio();
+    if (!pointer || e.pointerId !== pointer.id) return;
+    const tap = pointer.tap, angle = aim;
+    pointer = null;
+    aim = null;
+    if (tap) swap();
+    else if (angle !== null) fire(angle);
+    wake();
+  });
+  const cancelPointer = e => {
+    if (pointer && e.pointerId === pointer.id) { pointer = null; aim = null; wake(); }
+  };
+  cv.addEventListener('pointercancel', cancelPointer);
+  cv.addEventListener('lostpointercapture', cancelPointer);
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  document.addEventListener('gesturestart', e => e.preventDefault());
+
+  /* ---------- Rendering ---------- */
+  function shade(hex, amount) {   // amount from -1 (black) to 1 (white)
+    const n = parseInt(hex.slice(1), 16), target = amount < 0 ? 0 : 255, a = Math.abs(amount);
+    const mix = v => Math.round(v + (target - v) * a);
+    return 'rgb(' + mix(n >> 16) + ',' + mix(n >> 8 & 255) + ',' + mix(n & 255) + ')';
+  }
+  function symbolPath(g, i) {
+    const poly = (n, rad, rot, inner) => {
+      const total = inner ? n * 2 : n;
+      for (let k = 0; k < total; k++) {
+        const q = inner && k % 2 ? inner : rad, a = rot + k * 2 * Math.PI / total;
+        g.lineTo(Math.cos(a) * q, Math.sin(a) * q);
+      }
+      g.closePath();
+    };
+    g.beginPath();
+    if (i === 0) g.arc(0, 0, 6.5, 0, Math.PI * 2);
+    else if (i === 1) poly(4, 9, Math.PI / 4);
+    else if (i === 2) poly(3, 9, -Math.PI / 2);
+    else if (i === 3) poly(5, 10, -Math.PI / 2, 4.2);
+    else if (i === 4) poly(4, 9.5, 0);
+    else { g.rect(-8.5, -2.7, 17, 5.4); g.rect(-2.7, -8.5, 5.4, 17); }
+  }
+  function makeSprites() {
+    const k = cv.width / VW, size = Math.max(2, Math.ceil((D + 2) * k));
+    sprites = COLORS.map((hex, i) => {
+      const s = document.createElement('canvas');
+      s.width = s.height = size;
+      const g = s.getContext('2d');
+      g.setTransform(k, 0, 0, k, size / 2, size / 2);
+      const fill = g.createRadialGradient(-6, -7, 2, 0, 0, R);
+      fill.addColorStop(0, shade(hex, 0.45));
+      fill.addColorStop(0.45, hex);
+      fill.addColorStop(1, shade(hex, -0.45));
+      g.fillStyle = fill;
+      g.beginPath();
+      g.arc(0, 0, R - 0.8, 0, Math.PI * 2);
+      g.fill();
+      if (prefs.symbols) {
+        g.fillStyle = 'rgba(5,8,16,.72)';
+        symbolPath(g, i);
+        g.fill();
+      }
+      g.fillStyle = 'rgba(255,255,255,.5)';
+      g.beginPath();
+      g.ellipse(-6.5, -10, 5, 2.8, -0.6, 0, Math.PI * 2);
+      g.fill();
+      return s;
+    });
+  }
+  function bubble(c, x, y, scale, alpha) {
+    const s = (D + 2) * (scale === undefined ? 1 : scale);
+    if (alpha !== undefined) ctx.globalAlpha = Math.max(0, alpha);
+    ctx.drawImage(sprites[c], x - s / 2, y - s / 2, s, s);
+    ctx.globalAlpha = 1;
+  }
+
+  function drawGuide() {
+    const p = { x: shooter.x, y: shooter.y, dx: Math.cos(aim), dy: -Math.sin(aim) };
+    ctx.fillStyle = COLORS[cur];
+    let landed = false;
+    for (let i = 1; i < 1500; i++) {
+      stepShot(p);
+      if (hits(p.x, p.y)) { landed = true; break; }
+      if (i % 3 === 0 && i > 4) {
+        ctx.globalAlpha = Math.max(0.22, 0.9 - i / 190);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    const cell = landed && landingCell(p.x, p.y);
+    if (cell) {
+      ctx.strokeStyle = COLORS[cur];
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.arc(cellX(cell[0], cell[1]), cellY(cell[0]), R - 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function draw() {
+    const k = cv.width / VW;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.fillStyle = '#0e1220';
+    ctx.fillRect(0, 0, VW, VH);
+
+    // Limit line
+    const limitY = (maxRows - 1) * ROW_H + D + 3;
+    const danger = grid.length >= maxRows - 1;
+    ctx.strokeStyle = danger ? '#ff4d6d' : '#2c3450';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 7]);
+    ctx.beginPath();
+    ctx.moveTo(0, limitY);
+    ctx.lineTo(VW, limitY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Board
+    for (let r = 0; r < grid.length; r++)
+      for (let c = 0; c < COLS; c++)
+        if (grid[r][c] !== null) bubble(grid[r][c], cellX(r, c), cellY(r) - slide);
+
+    if (aim !== null && !flying && state === 'play') drawGuide();
+
+    // Launcher
+    if (state !== 'menu') {
+      ctx.fillStyle = '#171d2f';
+      ctx.strokeStyle = '#2c3450';
+      ctx.beginPath();
+      ctx.arc(shooter.x, shooter.y, R + 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (state !== 'over' && state !== 'clear') {
+        bubble(cur, shooter.x, shooter.y);
+        bubble(next, nextPos.x, nextPos.y, 0.7);
+      }
+      ctx.fillStyle = '#8d97b3';
+      ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Next', nextPos.x, nextPos.y - 27);
+
+      // Misses left before a new row arrives
+      const total = missLimit(level), mx = VW / 2 + 112;
+      ctx.fillText('New row in', mx, nextPos.y - 27);
+      for (let i = 0; i < total; i++) {
+        ctx.fillStyle = i < missLeft ? (missLeft === 1 ? '#ff4d6d' : '#e9edf8') : '#2c3450';
+        ctx.beginPath();
+        ctx.arc(mx + (i - (total - 1) / 2) * 15, nextPos.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Moving things
+    for (const f of falling) bubble(f.c, f.x, f.y);
+    for (const p of pops) {
+      const t = Math.max(0, p.t) / 0.18;
+      bubble(p.c, p.x, p.y, 1 + t * 0.35, 1 - t);
+    }
+    for (const s of sparks) {
+      ctx.globalAlpha = Math.max(0, s.life / 0.45);
+      ctx.fillStyle = COLORS[s.c];
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (flying) bubble(flying.c, flying.x + flying.dx * flying.carry, flying.y + flying.dy * flying.carry);
+    if (labels.length) {
+      ctx.font = '700 22px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#0a0d16';
+      ctx.fillStyle = '#ffffff';
+      for (const l of labels) {
+        ctx.globalAlpha = Math.min(1, Math.max(0, (0.9 - l.t) * 3));
+        const y = Math.max(16, l.y - l.t * 45);
+        ctx.strokeText(l.text, l.x, y);
+        ctx.fillText(l.text, l.x, y);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function update(dt) {
+    if (slide > 0) slide = Math.max(0, slide - ROW_H * dt / 0.2);
+
+    if (flying) {
+      flying.carry += SPEED * dt;
+      while (flying && flying.carry >= STEP) {
+        flying.carry -= STEP;
+        if (stepShot(flying)) sfx.bounce();
+        if (hits(flying.x, flying.y)) land(flying);
+      }
+    }
+    for (const p of pops) {
+      p.t += dt;
+      if (p.t >= 0 && !p.sparked) {
+        p.sparked = true;
+        if (!reducedMotion) {
+          for (let i = 0; i < 6; i++) {
+            const a = Math.random() * Math.PI * 2, v = 60 + Math.random() * 130;
+            sparks.push({ x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, c: p.c, life: 0.45 });
+          }
+        }
+      }
+    }
+    pops = pops.filter(p => p.t < 0.18);
+    for (const s of sparks) {
+      s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 260 * dt; s.life -= dt;
+    }
+    sparks = sparks.filter(s => s.life > 0);
+    for (const f of falling) {
+      f.vy += 1700 * dt; f.x += f.vx * dt; f.y += f.vy * dt;
+      if (f.x < R || f.x > VW - R) { f.vx = -f.vx; f.x = Math.max(R, Math.min(VW - R, f.x)); }
+    }
+    falling = falling.filter(f => f.y < VH + D);
+    for (const l of labels) l.t += dt;
+    labels = labels.filter(l => l.t < 0.9);
+  }
+
+  // The loop only runs while something is moving, which saves battery.
+  const busy = () => state !== 'pause' &&
+    (flying || slide > 0 || pops.length || falling.length || sparks.length || labels.length);
+  function frame(now) {
+    raf = 0;
+    const dt = Math.max(0, Math.min(0.034, (now - last) / 1000));
+    last = now;
+    if (state !== 'pause') update(dt);
+    draw();
+    if (busy()) raf = requestAnimationFrame(frame);
+  }
+  function wake() {
+    if (raf) return;
+    last = performance.now();
+    raf = requestAnimationFrame(frame);
+  }
+
+  /* ---------- Layout ---------- */
+  function layout() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (w < 10 || h < 10) return;
+    const cssW = Math.min(w, h * 0.72);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    cv.style.width = cssW + 'px';
+    cv.style.height = h + 'px';
+    cv.width = Math.round(cssW * dpr);
+    cv.height = Math.round(h * dpr);
+    VH = h * VW / cssW;
+    shooter = { x: VW / 2, y: VH - 46 };
+    nextPos = { x: VW / 2 - 92, y: VH - 36 };
+    maxRows = Math.min(MAX_ROWS_CAP, Math.floor((shooter.y - 60 - D) / ROW_H) + 1);
+    makeSprites();
+    wake();
+  }
+  if (window.ResizeObserver) new ResizeObserver(layout).observe(stage);
+  window.addEventListener('resize', layout);
+
+  /* ---------- Start ---------- */
+  layout();
+  buildBoard(1);                // decorative board behind the menu
+  updateHud();
+  updateToggles();
+  showMenu();
+  wake();
+})();
+</script>
+</body>
+</html>
