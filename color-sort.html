@@ -322,6 +322,7 @@ let game = null;       // { init, tubes, hist, extra }
 let plan = null;       // known solution from the current position
 let selected = -1;
 let els = [], pos = [], geo = { w: 50, h: 190, u: 42 };
+let hitAreas = [];
 const busy = new Set();     // tubes locked by a running animation
 const running = new Set();  // functions that finish running animations at once
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -362,6 +363,16 @@ function newLevel() {
 }
 
 /* ==================== rendering ==================== */
+board.addEventListener('click', e => {
+  if (e.target !== board) return;
+  const rect = board.getBoundingClientRect();
+  const x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const i = hitAreas.findIndex(area =>
+    x >= area.left && x < area.right && y >= area.top && y < area.bottom
+  );
+  if (i !== -1) tapTube(i);
+});
+
 function buildBoard() {
   board.textContent = '';
   els = game.tubes.map((_, i) => {
@@ -381,6 +392,7 @@ function layout() {
   if (!game) return;
   finishAnimations();
   const W = board.clientWidth, H = board.clientHeight, n = els.length;
+  hitAreas = [];
   if (!W || !H) return;
   const TALL = 3.76, GX = .42, GY = .55;
   let best = { w: 0, rows: 1 };
@@ -413,9 +425,16 @@ function layout() {
     const count = Math.floor(n / rows) + (r < n % rows ? 1 : 0);
     const left = (W - count * w - (count - 1) * gapX) / 2;
     for (let c = 0; c < count; c++, index++) {
-      pos[index] = { x: left + c * (w + gapX), y: top + r * (h + gapY) };
-      els[index].style.left = pos[index].x + 'px';
-      els[index].style.top = pos[index].y + 'px';
+      const x = left + c * (w + gapX), y = top + r * (h + gapY);
+      pos[index] = { x, y };
+      els[index].style.left = x + 'px';
+      els[index].style.top = y + 'px';
+      hitAreas[index] = {
+        left: x - (c > 0 ? gapX / 2 : 0),
+        right: x + w + (c < count - 1 ? gapX / 2 : 0),
+        top: y - (r > 0 ? gapY / 2 : 0),
+        bottom: y + h + (r < rows - 1 ? gapY / 2 : 0)
+      };
     }
   }
   renderAll();
